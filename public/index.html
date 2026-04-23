@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>EBITDA Command Center</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'DM Sans','Segoe UI',system-ui,sans-serif;background:#0f1117;color:#e8eaed;overflow:hidden;height:100vh;-webkit-app-region:drag}
+button,input,select{font-family:inherit}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none}
+input[type=number]{-moz-appearance:textfield}
+::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#2a2f3d;border-radius:3px}
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+.fi{animation:fadeIn .3s ease-out}.pu{animation:pulse 1.5s ease-in-out infinite}
+.dz{border:2px dashed #2a2f3d;border-radius:12px;padding:40px;text-align:center;transition:all .2s;cursor:pointer}
+.dz:hover{border-color:#6c8cff;background:rgba(108,140,255,.04)}
+</style></head><body>
+<div id="root"></div>
+<script type="text/babel">
+const{useState,useEffect,useMemo,useRef}=React;
+
+// Cloud API
+const api={
+  _f:async(u,o={})=>{const r=await fetch(u,{...o,credentials:'include',headers:{'Content-Type':'application/json',...o.headers}});if(r.status===401){window.__lo?.();throw new Error('Session expired')}return r.json()},
+  getSetting:async k=>{const u=await api._f('/api/me');return k==='apiKey'?u.apiKey||'':k==='businessName'?u.businessName||'':''},
+  setSetting:async(k,v)=>api._f('/api/settings',{method:'PUT',body:JSON.stringify(k==='apiKey'?{apiKey:v}:{businessName:v})}),
+  validateApiKey:async k=>api._f('/api/validate-key',{method:'POST',body:JSON.stringify({apiKey:k})}),
+  getInvoices:async f=>api._f('/api/invoices?'+new URLSearchParams(f||{})),
+  getInvoiceItems:async id=>{const r=await api._f('/api/invoices/'+id);return r.items||[]},
+  deleteInvoice:async id=>api._f('/api/invoices/'+id,{method:'DELETE'}),
+  getMonthlyData:async yr=>api._f('/api/monthly/'+yr),
+  saveMonthlyData:async d=>api._f('/api/monthly',{method:'PUT',body:JSON.stringify(d)}),
+  analyzeShipping:async(m,y)=>api._f('/api/shipping/'+m+'/'+y),
+  getStats:async()=>api._f('/api/stats'),
+  getApiCosts:async yr=>api._f('/api/costs/'+yr),
+  getErrorLog:async()=>({log:'Logs on server.',totalLines:0}),
+  openFile:async()=>({}),openDataFolder:async()=>({}),
+  backupDatabase:async()=>{alert('Backups managed by Supabase.');return{success:true}},
+  restoreDatabase:async()=>{alert('Contact admin.');return{success:true}},
+  exportPdf:async html=>{const w=window.open('','_blank');w.document.write(html);w.document.close();setTimeout(()=>w.print(),500);return{success:true,path:'Print dialog'}},
+  uploadFiles:async(files,vendor,cat)=>{const fd=new FormData();for(const f of files)fd.append('files',f);fd.append('vendor',vendor);fd.append('category',cat);const r=await fetch('/api/invoices/upload',{method:'POST',body:fd,credentials:'include'});if(r.status===401){window.__lo?.();throw new Error('Session expired')}return r.json()},
+  uploadCsv:async file=>{const fd=new FormData();fd.append('file',file);const r=await fetch('/api/import-csv',{method:'POST',body:fd,credentials:'include'});return r.json()},
+  confirmCsv:async months=>api._f('/api/import-csv/confirm',{method:'POST',body:JSON.stringify({months})}),
+};
+window.api=api;
+
+function AuthScreen({onLogin}){
+  const[mode,setMode]=useState('login'),[email,setEmail]=useState(''),[pw,setPw]=useState(''),[biz,setBiz]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
+  const go=async()=>{setErr('');setBusy(true);try{const r=await fetch(mode==='login'?'/api/login':'/api/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mode==='login'?{email,password:pw}:{email,password:pw,businessName:biz}),credentials:'include'});const d=await r.json();if(!r.ok||d.error){setErr(d.error||'Failed');setBusy(false);return}onLogin(d.user)}catch(e){setErr(e.message)}setBusy(false)};
+  return<div style={{minHeight:'100vh',display:'flex',alignItems:'center',justifyContent:'center',background:'#0f1117'}}><div className="fi" style={{width:380,padding:32,background:'#181b24',borderRadius:12,border:'1px solid #2a2f3d'}}>
+    <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:24}}><div style={{width:36,height:36,borderRadius:8,background:'linear-gradient(135deg,#6c8cff,#4fd1c5)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:16,fontWeight:700,color:'#0f1117'}}>E</div><div><div style={{fontSize:16,fontWeight:600}}>EBITDA Command Center</div><div style={{fontSize:11,color:'#7c829a'}}>{mode==='login'?'Sign in':'Create account'}</div></div></div>
+    {err&&<div style={{padding:10,background:'rgba(248,113,113,.1)',border:'1px solid rgba(248,113,113,.2)',borderRadius:6,color:'#fca5a5',fontSize:12,marginBottom:16}}>{err}</div>}
+    <div style={{display:'flex',flexDirection:'column',gap:12}}>
+      {mode==='register'&&<div><label style={{fontSize:11,color:'#7c829a',display:'block',marginBottom:4}}>Business Name</label><input value={biz} onChange={e=>setBiz(e.target.value)} placeholder="Your Business" style={{width:'100%',padding:'10px 12px',border:'1px solid #2a2f3d',borderRadius:6,background:'#141720',color:'#e8eaed',fontSize:13,outline:'none'}}/></div>}
+      <div><label style={{fontSize:11,color:'#7c829a',display:'block',marginBottom:4}}>Email</label><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@company.com" style={{width:'100%',padding:'10px 12px',border:'1px solid #2a2f3d',borderRadius:6,background:'#141720',color:'#e8eaed',fontSize:13,outline:'none'}}/></div>
+      <div><label style={{fontSize:11,color:'#7c829a',display:'block',marginBottom:4}}>Password</label><input type="password" value={pw} onChange={e=>setPw(e.target.value)} placeholder={mode==='register'?'8+ characters':'\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'} onKeyDown={e=>e.key==='Enter'&&go()} style={{width:'100%',padding:'10px 12px',border:'1px solid #2a2f3d',borderRadius:6,background:'#141720',color:'#e8eaed',fontSize:13,outline:'none'}}/></div>
+      <button onClick={go} disabled={busy||!email||!pw} style={{width:'100%',padding:'11px',borderRadius:7,border:'none',background:'linear-gradient(135deg,#6c8cff,#4fd1c5)',color:'#0f1117',fontSize:13,fontWeight:600,cursor:'pointer',opacity:busy?.6:1}}>{busy?'Please wait...':mode==='login'?'Sign In':'Create Account'}</button>
+      <div style={{textAlign:'center',fontSize:12,color:'#7c829a'}}>{mode==='login'?"No account? ":"Have one? "}<button onClick={()=>{setMode(mode==='login'?'register':'login');setErr('')}} style={{background:'none',border:'none',color:'#6c8cff',cursor:'pointer',fontSize:12}}>{mode==='login'?'Sign Up':'Sign In'}</button></div>
+    </div>
+  </div></div>
+}
+function Root(){const[user,setUser]=useState(null),[ck,setCk]=useState(true);window.__lo=()=>setUser(null);useEffect(()=>{fetch('/api/me',{credentials:'include'}).then(r=>r.ok?r.json():null).then(d=>{if(d?.id)setUser(d);setCk(false)}).catch(()=>setCk(false))},[]);if(ck)return<div style={{minHeight:'100vh',display:'flex',alignItems:'center',justifyContent:'center',background:'#0f1117',color:'#7c829a'}}>Loading...</div>;if(!user)return<AuthScreen onLogin={u=>setUser(u)}/>;return<App currentUser={user} onLogout={()=>{fetch('/api/logout',{method:'POST',credentials:'include'});setUser(null)}}/>}
+const MS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const FM=["January","February","March","April","May","June","July","August","September","October","November","December"];
+const fmt=n=>{if(Math.abs(n)>=1e6)return"$"+(n/1e6).toFixed(1)+"M";if(Math.abs(n)>=1e3)return"$"+(n/1e3).toFixed(1)+"K";return"$"+n.toFixed(0)};
+const fmtE=n=>"$"+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct=n=>(n*100).toFixed(1)+"%";
+const CY=new Date().getFullYear(),CM=new Date().getMonth()+1;
+
+// Icons
+const Ic=({n,s=16})=>{const p={dashboard:<path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>,invoice:<path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6zm2-6h8v2H8v-2zm0-3h8v2H8v-2z"/>,table:<path d="M3 3v18h18V3H3zm8 16H5v-6h6v6zm0-8H5V5h6v6zm8 8h-6v-6h6v6zm0-8h-6V5h6v6z"/>,shipping:<path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm13.5-9l1.96 2.5H17V9.5h2.5zm-1.5 9c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>,alert:<path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>,settings:<path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z"/>,upload:<path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/>,chart:<path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/>};return<svg width={s} height={s} viewBox="0 0 24 24" fill="currentColor">{p[n]}</svg>};
+
+// Mini Chart
+function MC({data,color,h=110}){const mx=Math.max(...data.map(d=>Math.abs(d.v)),1);const neg=data.some(d=>d.v<0);const by=neg?h*.6:h;
+return<svg width="100%" height={h} viewBox={"0 0 "+(data.length*34)+" "+h} style={{overflow:"visible"}}>{data.map((d,i)=>{const bh=(Math.abs(d.v)/mx)*(neg?h*.55:h*.82);const isn=d.v<0;return<g key={i}><rect x={i*34+3} y={isn?by:by-bh} width={26} height={Math.max(bh,1)} rx={3} fill={isn?"#ef4444":color} opacity={.85}/><text x={i*34+16} y={h-1} textAnchor="middle" fontSize="8" fill="#7c829a">{d.l}</text></g>})}{neg&&<line x1={0} x2={data.length*34} y1={by} y2={by} stroke="#2a2f3d" strokeWidth={1} strokeDasharray="3,3"/>}</svg>}
+
+// Analysis Engine
+function analyze(months){
+  const ml=months.map(m=>{
+    const nr=m.gross_revenue-m.discounts-m.refunds;const pa=m.gross_revenue-m.discounts;const fr=pa>0?m.merchant_fees/pa:0;const lf=Math.round(m.refunds*fr*100)/100;const trc=m.refunds+lf+m.return_shipping;
+    const uc=m.cogs_from_invoices>0?m.cogs_from_invoices:m.cogs;const us=m.shipping_from_invoices>0?m.shipping_from_invoices:m.vendor_shipping;
+    const usw=m.software_from_invoices>0?m.software_from_invoices:m.software;const uad=m.adspend_from_invoices>0?m.adspend_from_invoices:m.ad_spend;
+    const upr=m.payroll_from_invoices>0?m.payroll_from_invoices:m.payroll;const uot=m.other_opex_from_invoices>0?m.other_opex_from_invoices:m.other_opex;
+    const gp=nr-uc-us-m.merchant_fees-lf-m.return_shipping;const opex=uad+usw+upr+uot;const eb=gp-opex;const ni=eb-m.depreciation-m.amortization-m.interest-m.taxes;
+    const aov=m.order_count>0?nr/m.order_count:0;const cac=m.new_customers>0?uad/m.new_customers:0;const rr=m.gross_revenue>0?trc/m.gross_revenue:0;
+    const gm=nr>0?gp/nr:0;const em_=nr>0?eb/nr:0;const roas=uad>0?nr/uad:0;const mfr=pa>0?m.merchant_fees/pa:0;const dr=m.gross_revenue>0?m.discounts/m.gross_revenue:0;
+    return{...m,netRevenue:nr,grossProfit:gp,totalOpex:opex,ebitda:eb,netIncome:ni,aov,cac,returnRate:rr,grossMargin:gm,ebitdaMargin:em_,adRoas:roas,merchantFeeRate:mfr,discountRate:dr,lostFees:lf,totalRefundCost:trc,feeRate:fr,useCogs:uc,useShip:us,useSoftware:usw,useAdSpend:uad,usePayroll:upr,useOtherOpex:uot};
+  });
+  const ac=ml.filter(m=>m.gross_revenue>0);const sm=fn=>ac.reduce((s,m)=>s+fn(m),0);const av=fn=>ac.length>0?sm(fn)/ac.length:0;
+  const tg=sm(m=>m.gross_revenue),tn=sm(m=>m.netRevenue),te=sm(m=>m.ebitda),tni=sm(m=>m.netIncome),tlf=sm(m=>m.lostFees),trc=sm(m=>m.totalRefundCost),tmf=sm(m=>m.merchant_fees),td=sm(m=>m.discounts);
+  const aEM=av(m=>m.ebitdaMargin),aGM=av(m=>m.grossMargin),aRR=av(m=>m.returnRate),aMF=av(m=>m.merchantFeeRate),aDR=av(m=>m.discountRate),aAov=av(m=>m.aov),aCac=av(m=>m.cac),aR=av(m=>m.adRoas);
+
+  // Projections with seasonality
+  let pRev=0,pEb=0,gr=0,pMethod="",si=null,pMo=[];
+  if(ac.length>=2){gr=ac[0].netRevenue>0?(ac[ac.length-1].netRevenue-ac[0].netRevenue)/ac[0].netRevenue:0;
+    const n=ac.length,xM=(n-1)/2,yM=sm(m=>m.netRevenue)/n;let num=0,den=0;ac.forEach((m,i)=>{num+=(i-xM)*(m.netRevenue-yM);den+=(i-xM)**2});const sl=den?num/den:0,ic=yM-sl*xM;
+    if(ac.length>=6){const tv=ac.map((_,i)=>ic+sl*i);const rt=ac.map((m,i)=>tv[i]>0?m.netRevenue/tv[i]:1);const mb={};ac.forEach((m,i)=>{if(!mb[m.month])mb[m.month]=[];mb[m.month].push(rt[i])});
+      si={};let ss=0;for(let c=1;c<=12;c++){si[c]=mb[c]?mb[c].reduce((a,b)=>a+b,0)/mb[c].length:1;ss+=si[c]}const sa=ss/12;for(let c=1;c<=12;c++)si[c]/=sa;
+      pRev=0;pMo=[];for(let i=0;i<12;i++){const tv2=ic+sl*(n+i);const pm=((ac[ac.length-1].month+i)%12)+1;const sv=Math.max(0,tv2*si[pm]);pRev+=sv;pMo.push({month:pm,value:Math.round(sv)})}
+      pMethod="seasonal ("+ac.length+"mo)";
+    }else{for(let i=0;i<12;i++)pRev+=ic+sl*i;pRev=Math.max(0,pRev);pMethod="linear ("+ac.length+"mo)";}
+    pEb=pRev*aEM;
+  }
+  let pk=null,tr=null;if(si){let mx=0,mn=2,mxm=0,mnm=0;for(let c=1;c<=12;c++){if(si[c]>mx){mx=si[c];mxm=c}if(si[c]<mn){mn=si[c];mnm=c}}pk={month:mxm,name:FM[mxm-1],index:mx};tr={month:mnm,name:FM[mnm-1],index:mn}}
+
+  // Alerts
+  const al=[],op=[];
+  if(aEM<.1)al.push({s:"critical",t:"Low EBITDA Margin",d:"At "+pct(aEM)+", below 15-20% target.",a:"Audit COGS and ad spend."});
+  else if(aEM<.15)al.push({s:"warning",t:"EBITDA Below Target",d:"At "+pct(aEM)+", below 15-20%.",a:"Optimize vendor pricing and ads."});
+  if(aGM<.5)al.push({s:"critical",t:"Gross Margin Squeeze",d:pct(aGM)+" is below 50%.",a:"Negotiate vendor pricing or raise prices."});
+  if(aRR>.08)al.push({s:"critical",t:"High Return Cost",d:pct(aRR)+" lost to returns ("+fmt(trc)+").",a:"Improve listings, push exchanges."});
+  else if(aRR>.05)al.push({s:"warning",t:"Elevated Returns",d:pct(aRR)+". Lost "+fmt(tlf)+" in merchant fees.",a:"Address top return reasons."});
+  if(tlf>500)al.push({s:"warning",t:"Lost Fees: "+fmt(tlf),d:"Processors keep fees on refunds.",a:"Push exchanges, bake into pricing."});
+  if(aMF>.035)al.push({s:"warning",t:"High Merchant Fees",d:pct(aMF)+" ("+fmt(tmf)+").",a:"Consolidate to Shopify Payments."});
+  if(aDR>.1)al.push({s:"warning",t:"Heavy Discounting",d:pct(aDR)+" of gross ("+fmt(td)+").",a:"Shift to value-adds."});
+  if(aCac>aAov*.5)al.push({s:"critical",t:"CAC Too High",d:fmt(aCac)+"/customer vs "+fmt(aAov)+" AOV.",a:"Shift to retention marketing."});
+  if(aR<3&&aR>0)al.push({s:"warning",t:"ROAS Below 3x",d:aR.toFixed(1)+"x.",a:"Kill underperformers, scale winners."});
+  if(ac.length>=3){const l3=ac.slice(-3);if(l3[2].netRevenue<l3[1].netRevenue&&l3[1].netRevenue<l3[0].netRevenue)al.push({s:"critical",t:"Revenue Declining 3+ Months",d:"Consecutive decline.",a:"Launch promotion, check competitors."});}
+  if(si){const ti=si[CM]||1;if(ti<.85)al.push({s:"warning",t:FM[CM-1]+" Is Historically Slow",d:"Seasonal index "+ti.toFixed(2)+"x.",a:"Plan lean. Prep for "+(pk?.name||"peak")+"."});
+    if(pk&&pk.index>1.2){const mu=((pk.month-CM+12)%12);if(mu>0&&mu<=3)op.push({t:"Peak in "+mu+" Month"+(mu>1?"s":""),d:pk.name+" is "+pk.index.toFixed(2)+"x average.",a:"Ramp ads, stock inventory now."});}
+    if(tr&&tr.index<.8)op.push({t:tr.name+" Trough",d:tr.index.toFixed(2)+"x — test off-season promos.",a:"Bundle slow movers, launch new products."});
+  }
+  const rr2=av(m=>m.order_count>0?m.returning_customers/m.order_count:0);
+  if(rr2<.3)op.push({t:"Boost Retention",d:"Only "+pct(rr2)+" repeat buyers.",a:"Loyalty program, post-purchase flows."});
+  if(aAov<60&&aAov>0)op.push({t:"Increase AOV",d:fmt(aAov)+" has room to grow.",a:"Upsells, bundles, free ship threshold."});
+  if(aR>4)op.push({t:"Scale Winning Ads",d:aR.toFixed(1)+"x ROAS.",a:"Increase top campaigns 20%/week."});
+
+  return{monthly:ml,totalGross:tg,totalNet:tn,totalEbitda:te,totalNetIncome:tni,totalLostFees:tlf,totalRefundCosts:trc,totalMerchantFees:tmf,totalDiscounts:td,projRev:pRev,projEbitda:pEb,growthRate:gr,projMethod:pMethod,seasonalIndices:si,projMonthly:pMo,peakMonth:pk,troughMonth:tr,alerts:al,opps:op,aEM,aGM,aRR,aMF,aDR,aAov,aCac,aRoas:aR};
+}
+
+function Badge({s}){const c=s==="critical"?{b:"#fef2f2",br:"#fca5a5",t:"#dc2626"}:{b:"#fffbeb",br:"#fcd34d",t:"#d97706"};return<span style={{background:c.b,border:"1px solid "+c.br,color:c.t,padding:"2px 7px",borderRadius:4,fontSize:10,fontWeight:600,textTransform:"uppercase"}}>{s}</span>}
+function KPI({label,value,sub,color="#e8eaed"}){return<div className="fi" style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:"14px 16px"}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase",letterSpacing:".06em",marginBottom:5}}>{label}</div><div style={{fontSize:20,fontWeight:700,color,fontFamily:"'DM Mono',monospace",letterSpacing:"-.02em"}}>{value}</div><div style={{fontSize:9,color:"#7c829a",marginTop:3}}>{sub}</div></div>}
+
+function App({currentUser,onLogout}){
+  const[pg,setPg]=useState("dashboard"),[yr,setYr]=useState(CY),[md,setMd]=useState([]),[inv,setInv]=useState([]),[ak,setAk]=useState(""),[bn,setBn]=useState(""),[ld,setLd]=useState(false);
+  const[si,setSi]=useState(null),[ii,setIi]=useState([]),[sa,setSa]=useState(null),[am,setAm]=useState(CM),[st,setSt]=useState(null),[em,setEm]=useState(CM);
+  const[uv,setUv]=useState("Turn14"),[uc,setUc]=useState("product_vendor"),[ts,setTs]=useState([]),[ac,setAc]=useState(null),[status,setStatus]=useState("");
+  const[sq,setSq]=useState(""),[kv,setKv]=useState(false),[el,setEl]=useState(null),[cp,setCp]=useState(null);
+
+  const notify=(m,t="info")=>{const id=Date.now();setTs(p=>[...p,{id,m,t}]);setTimeout(()=>setTs(p=>p.filter(x=>x.id!==id)),5000)};
+
+  useEffect(()=>{(async()=>{const k=await window.api.getSetting("apiKey");const n=await window.api.getSetting("businessName");if(k)setAk(k);if(n)setBn(n);await load()})()},[]);
+  useEffect(()=>{load()},[yr]);
+
+  const load=async()=>{setMd(await window.api.getMonthlyData(yr));setInv(await window.api.getInvoices({}));setSt(await window.api.getStats());setAc(await window.api.getApiCosts(yr))};
+
+  const m12=useMemo(()=>MS.map((_,i)=>{const m=i+1;const f=md.find(d=>d.month===m&&d.year===yr);return f||{month:m,year:yr,gross_revenue:0,discounts:0,refunds:0,cogs:0,vendor_shipping:0,merchant_fees:0,return_shipping:0,ad_spend:0,software:0,payroll:0,other_opex:0,depreciation:0,amortization:0,interest:0,taxes:0,order_count:0,new_customers:0,returning_customers:0,cogs_from_invoices:0,shipping_from_invoices:0,software_from_invoices:0,adspend_from_invoices:0,payroll_from_invoices:0,other_opex_from_invoices:0}}),[md,yr]);
+  const an=useMemo(()=>analyze(m12),[m12]);
+  const hd=an.monthly.some(m=>m.gross_revenue>0);
+  const cm=m12[em-1];
+
+  const saveSetting=async(k,v)=>{await window.api.setSetting(k,v)};
+  const saveMonth=async(f,v)=>{const d={...m12[em-1],month:em,year:yr,[f]:Number(v)||0};try{await window.api.saveMonthlyData(d);await load()}catch(e){notify("Save failed: "+e.message,"error")}};
+
+  // File refs
+  const fiRef=useRef(null),csvRef=useRef(null);
+
+  // Upload handler (cloud)
+  const handleUpload=()=>{if(!ak){notify("No API key. Go to Settings.","error");return}fiRef.current?.click()};
+  const onFiles=async e=>{const files=e.target.files;if(!files?.length)return;e.target.value='';
+    setLd(true);setStatus("Uploading "+files.length+" file(s)...");notify("Uploading...","info");
+    try{const r=await window.api.uploadFiles(files,uv,uc);if(r.error){notify(r.error,"error");setLd(false);setStatus("");return}
+      let sc=0,fc=0,dc=0,tc=0;for(const x of(r.results||[])){if(x.success){sc++;tc+=x.cost||0}else if(x.duplicate)dc++;else{fc++;notify(x.fileName+": "+(x.error||"Failed"),"error")}}
+      await load();let msg="";if(sc>0)msg+=sc+" uploaded ($"+tc.toFixed(4)+"). ";if(dc>0)msg+=dc+" dups skipped. ";if(fc>0)msg+=fc+" failed.";
+      if(sc>0)notify(msg,"success");else if(dc>0)notify(msg,"warning");else if(msg)notify(msg,"error");
+    }catch(e){notify("Upload failed: "+e.message,"error")}setLd(false);setStatus("")};
+
+  // CSV handler (cloud)
+  const onCsv=async e=>{const file=e.target.files?.[0];if(!file)return;e.target.value='';
+    if(!ak){notify("Add API key first.","error");return}setLd(true);notify("Parsing CSV...","info");
+    try{const r=await window.api.uploadCsv(file);if(!r.success){notify(r.error||"Failed","error");setLd(false);return}
+      if(!r.data?.months?.length){notify("No data found.","warning");setLd(false);return}
+      setCp(r.data);notify("Found "+r.data.months.length+" months. $"+(r.cost||0).toFixed(4),"success");
+    }catch(e){notify(e.message,"error")}setLd(false)};
+
+  // Delete invoice
+  const delInv=async id=>{if(!confirm("Delete this invoice?"))return;const r=await window.api.deleteInvoice(id);if(r.success){notify("Deleted.","success");setSi(null)}else notify("Failed.","error");await load()};
+  // View invoice
+  const viewInv=async inv=>{setSi(inv);setIi(await window.api.getInvoiceItems(inv.id))};
+  // Shipping analysis
+  const runSA=async()=>{try{const r=await window.api.analyzeShipping(am,yr);setSa(r);if(!r.byVendor.length)notify("No invoice data for "+FM[am-1]+" "+yr+".","info")}catch(e){notify("Failed: "+e.message,"error")}};
+  // P&L PDF export
+  const exportPnl=async()=>{
+    const rows=[{l:"Gross Revenue",k:"gross_revenue",b:1},{l:"(-) Discounts",k:"discounts"},{l:"(-) Refunds",k:"refunds"},{l:"= Net Revenue",k:"netRevenue",b:1,c:"#4a7cff"},{l:"(-) COGS",k:"useCogs"},{l:"(-) Vendor Shipping",k:"useShip"},{l:"(-) Merchant Fees",k:"merchant_fees"},{l:"(-) Lost Fees",k:"lostFees",c:"#e54"},{l:"(-) Return Ship",k:"return_shipping"},{l:"= Gross Profit",k:"grossProfit",b:1,c:"#2a9"},{l:"(-) Ad Spend",k:"useAdSpend"},{l:"(-) Software",k:"useSoftware"},{l:"(-) Payroll",k:"usePayroll"},{l:"(-) Other OpEx",k:"useOtherOpex"},{l:"= EBITDA",k:"ebitda",b:1,c:"#4a7cff",h:1},{l:"(-) Depreciation",k:"depreciation"},{l:"(-) Amortization",k:"amortization"},{l:"(-) Interest",k:"interest"},{l:"(-) Taxes",k:"taxes"},{l:"= Net Income",k:"netIncome",b:1,c:"#2a9"}];
+    const tr=rows.map(r=>{const t=an.monthly.reduce((s,m)=>s+(m[r.k]||0),0);return'<tr style="border-bottom:1px solid #ddd;'+(r.h?'background:#f0f4ff;':'')+'"><td style="padding:6px 10px;font-weight:'+(r.b?700:400)+';color:'+(r.c||'#222')+';font-size:11px">'+r.l+'</td>'+an.monthly.map(m=>'<td style="padding:6px 8px;text-align:right;font-size:10px;color:'+((m[r.k]||0)<0?'#c44':r.b?(r.c||'#222'):'#666')+'">'+(m.gross_revenue>0||r.k==="gross_revenue"?fmt(m[r.k]||0):'\u2014')+'</td>').join('')+'<td style="padding:6px 10px;text-align:right;font-weight:700;color:'+(t<0?'#c44':r.c||'#222')+';font-size:10px">'+fmt(t)+'</td></tr>'}).join('');
+    const html='<!DOCTYPE html><html><head><style>body{font-family:Helvetica,sans-serif;padding:30px;color:#222}h1{font-size:20px;margin-bottom:4px}h2{font-size:12px;color:#888;margin-bottom:20px;font-weight:400}table{width:100%;border-collapse:collapse}th{padding:8px;text-align:right;font-size:9px;color:#888;text-transform:uppercase;border-bottom:2px solid #999}th:first-child{text-align:left}</style></head><body><h1>'+(bn||'EBITDA Report')+' \u2014 P&L</h1><h2>'+yr+' | '+new Date().toLocaleDateString()+'</h2><table><thead><tr><th>Line Item</th>'+MS.map(m=>'<th>'+m+'</th>').join('')+'<th>TOTAL</th></tr></thead><tbody>'+tr+'</tbody></table></body></html>';
+    try{const r=await window.api.exportPdf(html);if(r.success)notify("Exported to "+r.path,"success")}catch(e){notify("Export failed: "+e.message,"error")}
+  };
+
+  const nav=[{id:"dashboard",icon:"dashboard",l:"Dashboard"},{id:"invoices",icon:"invoice",l:"Invoices"},{id:"data",icon:"table",l:"Data Entry"},{id:"breakdown",icon:"chart",l:"P&L"},{id:"shipping",icon:"shipping",l:"Shipping"},{id:"alerts",icon:"alert",l:"Alerts"},{id:"settings",icon:"settings",l:"Settings"}];
+
+  return(
+    <div style={{display:"flex",height:"100vh",overflow:"hidden",position:"relative"}}>
+      {/* Toasts */}
+      {ts.length>0&&<div style={{position:"fixed",top:12,right:12,zIndex:9999,display:"flex",flexDirection:"column",gap:8,maxWidth:400}}>
+        {ts.map(t=><div key={t.id} className="fi" style={{padding:"12px 16px",borderRadius:8,fontSize:12,lineHeight:1.5,background:t.t==="error"?"#1a0f0f":t.t==="success"?"#0f1a12":t.t==="warning"?"#1a170f":"#181b24",border:"1px solid "+(t.t==="error"?"#7f1d1d":t.t==="success"?"#14532d":t.t==="warning"?"#78350f":"#2a2f3d"),color:t.t==="error"?"#fca5a5":t.t==="success"?"#86efac":t.t==="warning"?"#fcd34d":"#e8eaed",boxShadow:"0 4px 20px rgba(0,0,0,.5)",display:"flex",gap:8}}>
+          <span>{t.t==="error"?"\u274C":t.t==="success"?"\u2705":t.t==="warning"?"\u26A0\uFE0F":"\u2139\uFE0F"}</span><span style={{flex:1}}>{t.m}</span>
+          <button onClick={()=>setTs(p=>p.filter(x=>x.id!==t.id))} style={{background:"none",border:"none",color:"#7c829a",cursor:"pointer",fontSize:14}}>\u00D7</button>
+        </div>)}
+      </div>}
+
+      {/* Sidebar */}
+      <div style={{width:200,background:"#141720",borderRight:"1px solid #1e222d",display:"flex",flexDirection:"column",flexShrink:0}}>
+        <input ref={fiRef} type="file" accept=".pdf" multiple onChange={onFiles} style={{display:"none"}}/>
+        <input ref={csvRef} type="file" accept=".csv" onChange={onCsv} style={{display:"none"}}/>
+        <div style={{padding:"16px 20px 24px",borderBottom:"1px solid #1e222d"}}>
+          <div style={{width:28,height:28,borderRadius:7,background:"linear-gradient(135deg,#6c8cff,#4fd1c5)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:700,color:"#0f1117",marginBottom:10}}>E</div>
+          <div style={{fontSize:13,fontWeight:600}}>{bn||"EBITDA"}</div>
+          <div style={{fontSize:10,color:"#7c829a",marginTop:2}}>Command Center</div>
+        </div>
+        <div style={{flex:1,padding:"12px 8px",display:"flex",flexDirection:"column",gap:2}}>
+          {nav.map(n=><button key={n.id} onClick={()=>setPg(n.id)} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 12px",borderRadius:7,border:"none",cursor:"pointer",fontSize:12,fontWeight:pg===n.id?600:400,background:pg===n.id?"rgba(108,140,255,.1)":"transparent",color:pg===n.id?"#6c8cff":"#7c829a",textAlign:"left",width:"100%"}}><Ic n={n.icon} s={16}/>{n.l}</button>)}
+        </div>
+        <div style={{padding:"12px 16px",borderTop:"1px solid #1e222d",fontSize:10,color:"#7c829a"}}>
+          <select value={yr} onChange={e=>setYr(Number(e.target.value))} style={{width:"100%",padding:"5px 8px",borderRadius:5,border:"1px solid #2a2f3d",background:"#181b24",color:"#e8eaed",fontSize:11,outline:"none",marginBottom:6}}>
+            {[...Array.from({length:13},(_,i)=>CY-2+i)].map(y=><option key={y} value={y}>{y}</option>)}
+          </select>
+          {st&&<div>{st.invoiceCount} invoices</div>}
+          {status&&<div className="pu" style={{color:"#6c8cff",marginTop:4}}>{status}</div>}
+          {currentUser&&<div style={{marginTop:6,fontSize:9,color:"#7c829a",borderTop:"1px solid #1e222d",paddingTop:6}}>{currentUser.email}</div>}
+          {onLogout&&<button onClick={onLogout} style={{marginTop:4,padding:"4px 8px",borderRadius:4,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:9,cursor:"pointer",width:"100%"}}>Sign Out</button>}
+        </div>
+      </div>
+
+      {/* Content */}
+      <div style={{flex:1,overflow:"auto",padding:"24px 28px"}}>
+
+        {/* DASHBOARD */}
+        {pg==="dashboard"&&<div className="fi">
+          {!hd?<div style={{textAlign:"center",padding:80,color:"#7c829a"}}><div style={{fontSize:44,marginBottom:16}}>{"\uD83D\uDCCA"}</div><div style={{fontSize:16,marginBottom:8}}>No data for {yr}</div><div style={{display:"flex",gap:10,justifyContent:"center"}}><button onClick={()=>setPg("invoices")} style={{padding:"10px 20px",borderRadius:7,border:"none",background:"linear-gradient(135deg,#6c8cff,#4fd1c5)",color:"#0f1117",fontSize:12,fontWeight:600,cursor:"pointer"}}>Upload Invoices</button><button onClick={()=>setPg("data")} style={{padding:"10px 20px",borderRadius:7,border:"1px solid #2a2f3d",background:"#181b24",color:"#7c829a",fontSize:12,cursor:"pointer"}}>Enter Data</button></div></div>:
+          <>
+            {/* Health Score */}
+            {(()=>{const sc=[];if(an.aGM>=.5)sc.push(1);else if(an.aGM>=.4)sc.push(.5);else sc.push(0);if(an.aEM>=.15)sc.push(1);else if(an.aEM>=.1)sc.push(.5);else sc.push(0);if(an.aRR<=.05)sc.push(1);else if(an.aRR<=.08)sc.push(.5);else sc.push(0);if(an.aRoas>=3)sc.push(1);else if(an.aRoas>=2)sc.push(.5);else sc.push(0);if(an.aCac<=an.aAov*.3)sc.push(1);else if(an.aCac<=an.aAov*.5)sc.push(.5);else sc.push(0);
+              const hp=Math.round((sc.reduce((a,b)=>a+b,0)/sc.length)*100);const hc=hp>=80?"#34d399":hp>=60?"#fbbf24":hp>=40?"#fb923c":"#f87171";const hl=hp>=80?"Healthy":hp>=60?"Needs Attention":hp>=40?"At Risk":"Critical";
+              return<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:16}}>
+                <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,display:"flex",alignItems:"center",gap:14}}>
+                  <div style={{position:"relative",width:56,height:56,flexShrink:0}}><svg width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="24" fill="none" stroke="#2a2f3d" strokeWidth="4"/><circle cx="28" cy="28" r="24" fill="none" stroke={hc} strokeWidth="4" strokeDasharray={hp*1.508+" 200"} strokeLinecap="round" transform="rotate(-90 28 28)"/></svg><div style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:15,fontWeight:700,fontFamily:"'DM Mono',monospace",color:hc}}>{hp}</div></div>
+                  <div><div style={{fontSize:13,fontWeight:600,color:hc}}>{hl}</div><div style={{fontSize:10,color:"#7c829a"}}>Health Score</div><div style={{fontSize:9,color:"#7c829a",marginTop:2}}>{an.alerts.length} alerts</div></div>
+                </div>
+                <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}>
+                  <div style={{fontSize:10,fontWeight:600,color:"#7c829a",textTransform:"uppercase",marginBottom:8}}>Data Completeness</div>
+                  <div style={{display:"flex",gap:3,marginBottom:6}}>{MS.map((m,i)=>{const d=an.monthly[i];const hr=d.gross_revenue>0;const hi=d.cogs_from_invoices>0||d.software_from_invoices>0;return<div key={i} style={{flex:1,height:18,borderRadius:3,background:hr&&hi?"#34d399":hr?"#6c8cff":hi?"#fbbf24":"#2a2f3d",opacity:hr||hi?.8:.3,display:"flex",alignItems:"center",justifyContent:"center",fontSize:7,color:"#0f1117",fontWeight:600}}>{m.charAt(0)}</div>})}</div>
+                  <div style={{fontSize:9,color:"#7c829a"}}>{an.monthly.filter(m=>m.gross_revenue>0).length}/12 revenue {"\u2022"} {an.monthly.filter(m=>m.cogs_from_invoices>0||m.software_from_invoices>0).length}/12 invoices</div>
+                </div>
+                <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}>
+                  <div style={{fontSize:10,fontWeight:600,color:"#7c829a",textTransform:"uppercase",marginBottom:8}}>Quick Actions</div>
+                  <div style={{display:"flex",flexDirection:"column",gap:4}}>
+                    <button onClick={()=>setPg("invoices")} style={{padding:"5px 10px",borderRadius:5,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:10,cursor:"pointer",textAlign:"left"}}>{"\uD83D\uDCC4"} Upload Invoices</button>
+                    <button onClick={()=>setPg("data")} style={{padding:"5px 10px",borderRadius:5,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:10,cursor:"pointer",textAlign:"left"}}>{"\uD83D\uDCDD"} Enter Shopify Data</button>
+                    <button onClick={()=>setPg("alerts")} style={{padding:"5px 10px",borderRadius:5,border:"1px solid "+(an.alerts.some(a=>a.s==="critical")?"rgba(248,113,113,.3)":"#2a2f3d"),background:"#1e222d",color:an.alerts.some(a=>a.s==="critical")?"#f87171":"#7c829a",fontSize:10,cursor:"pointer",textAlign:"left"}}>{"\u26A0\uFE0F"} {an.alerts.length} Alerts</button>
+                  </div>
+                </div>
+              </div>})()}
+
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:10,marginBottom:18}}>
+              <KPI label="Gross Revenue" value={fmt(an.totalGross)} sub={pct(an.growthRate)+" growth"}/>
+              <KPI label="Net Revenue" value={fmt(an.totalNet)} sub="After disc & refunds" color="#6c8cff"/>
+              <KPI label="EBITDA" value={fmt(an.totalEbitda)} sub={pct(an.aEM)+" margin"} color={an.totalEbitda>0?"#34d399":"#f87171"}/>
+              <KPI label="Net Income" value={fmt(an.totalNetIncome)} sub="After D/A/I/T" color={an.totalNetIncome>0?"#34d399":"#f87171"}/>
+              <KPI label="Gross Margin" value={pct(an.aGM)} sub="Target: 50-65%" color={an.aGM>.5?"#34d399":"#f87171"}/>
+              <KPI label="AOV" value={fmt(an.aAov)} sub="Net/orders" color="#4fd1c5"/>
+              <KPI label="CAC" value={fmt(an.aCac)} sub={an.aRoas.toFixed(1)+"x ROAS"} color={an.aCac>an.aAov*.4?"#fbbf24":"#34d399"}/>
+              <KPI label="Lost Fees" value={fmt(an.totalLostFees)} sub="On refunds" color="#f87171"/>
+              <KPI label="Proj Revenue" value={fmt(an.projRev)} sub={an.projMethod||"projection"} color="#6c8cff"/>
+              <KPI label="Proj EBITDA" value={fmt(an.projEbitda)} sub="At current margins" color={an.projEbitda>0?"#34d399":"#f87171"}/>
+            </div>
+
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:18}}>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}><div style={{fontSize:10,fontWeight:600,color:"#7c829a",textTransform:"uppercase",marginBottom:10}}>Monthly Net Revenue</div><MC data={an.monthly.map(m=>({l:MS[m.month-1],v:m.netRevenue}))} color="#6c8cff"/></div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}><div style={{fontSize:10,fontWeight:600,color:"#7c829a",textTransform:"uppercase",marginBottom:10}}>Monthly EBITDA</div><MC data={an.monthly.map(m=>({l:MS[m.month-1],v:m.ebitda}))} color="#34d399"/></div>
+            </div>
+
+            {an.seasonalIndices&&<div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,marginBottom:18}}>
+              <div style={{fontSize:10,fontWeight:600,color:"#fb923c",textTransform:"uppercase",marginBottom:12}}>Seasonal Pattern <span style={{fontSize:9,color:"#7c829a",fontWeight:400,marginLeft:8}}>{an.projMethod}</span></div>
+              <div style={{display:"flex",gap:4,alignItems:"end",height:70,marginBottom:8}}>{MS.map((m,i)=>{const idx=an.seasonalIndices[i+1]||1;return<div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2}}><div style={{fontSize:8,fontFamily:"'DM Mono',monospace",color:idx>1.1?"#34d399":idx<.9?"#f87171":"#7c829a"}}>{idx.toFixed(2)}</div><div style={{width:"100%",height:Math.max((idx/1.5)*60,3),borderRadius:3,background:(i+1)===CM?"#6c8cff":idx>1.1?"rgba(52,211,153,.4)":idx<.9?"rgba(248,113,113,.4)":"rgba(124,130,154,.2)"}}/><div style={{fontSize:7,color:(i+1)===CM?"#6c8cff":"#7c829a"}}>{m}</div></div>})}</div>
+              {an.peakMonth&&<div style={{fontSize:10,color:"#7c829a"}}>Peak: <strong style={{color:"#34d399"}}>{an.peakMonth.name}</strong> ({an.peakMonth.index.toFixed(2)}x) {"\u2022"} Low: <strong style={{color:"#f87171"}}>{an.troughMonth?.name}</strong> ({an.troughMonth?.index.toFixed(2)}x)</div>}
+            </div>}
+
+            {an.alerts.length>0&&<div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:12}}><div style={{fontSize:11,fontWeight:600,color:"#f87171",textTransform:"uppercase"}}>{an.alerts.length} Alert{an.alerts.length>1?"s":""}</div><button onClick={()=>setPg("alerts")} style={{fontSize:11,color:"#6c8cff",background:"none",border:"none",cursor:"pointer"}}>View All</button></div>
+              {an.alerts.slice(0,4).map((a,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"7px 0",borderTop:i?"1px solid #2a2f3d":"none"}}><Badge s={a.s}/><span style={{fontSize:12,fontWeight:500}}>{a.t}</span></div>)}
+            </div>}
+          </>}
+        </div>}
+
+        {/* INVOICES */}
+        {pg==="invoices"&&<div className="fi">
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <h2 style={{fontSize:18,fontWeight:600}}>Invoice Manager</h2>
+            <div style={{display:"flex",gap:8,alignItems:"center"}}>
+              <select value={uc} onChange={e=>{setUc(e.target.value);if(e.target.value!=="product_vendor")setUv(e.target.options[e.target.selectedIndex].text)}} style={{padding:"7px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#181b24",color:"#e8eaed",fontSize:12,outline:"none"}}><option value="product_vendor">Product Vendor</option><option value="software">Software/SaaS</option><option value="advertising">Advertising</option><option value="payroll">Payroll</option><option value="insurance">Insurance</option><option value="other_expense">Other Expense</option></select>
+              {uc==="product_vendor"?<select value={uv} onChange={e=>setUv(e.target.value)} style={{padding:"7px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#181b24",color:"#e8eaed",fontSize:12,outline:"none"}}><option>Rough Country</option><option>Turn14</option><option>Other</option></select>
+              :<input value={uv} onChange={e=>setUv(e.target.value)} placeholder="Company name" style={{padding:"7px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#181b24",color:"#e8eaed",fontSize:12,outline:"none",width:200}}/>}
+              <button onClick={handleUpload} disabled={ld} style={{padding:"8px 16px",borderRadius:7,border:"none",background:"linear-gradient(135deg,#6c8cff,#4fd1c5)",color:"#0f1117",fontSize:12,fontWeight:600,cursor:"pointer",opacity:ld?.6:1}}><Ic n="upload" s={14}/> {ld?"Parsing...":"Upload PDFs"}</button>
+            </div>
+          </div>
+          {!ak&&<div style={{padding:16,background:"rgba(251,191,36,.06)",border:"1px solid rgba(251,191,36,.2)",borderRadius:8,marginBottom:16,fontSize:12,color:"#fbbf24"}}>{"\u26A0\uFE0F"} No API key. Go to Settings first.</div>}
+          <div className="dz" onClick={handleUpload} style={{marginBottom:20}}><div style={{fontSize:32,marginBottom:8}}>{"\uD83D\uDCC4"}</div><div style={{fontSize:13,fontWeight:500,marginBottom:4}}>Click to upload {uc==="product_vendor"?"vendor":"expense"} invoices</div><div style={{fontSize:11,color:"#7c829a"}}><strong>{uv||"Select vendor"}</strong> — AI parsed → auto-populates P&L</div></div>
+
+          {si?<div className="fi">
+            <button onClick={()=>setSi(null)} style={{marginBottom:16,padding:"6px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#181b24",color:"#7c829a",fontSize:11,cursor:"pointer"}}>{"\u2190"} Back</button>
+            <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}>
+                <div><div style={{fontSize:16,fontWeight:600}}>{si.vendor} — #{si.invoice_number||"N/A"}</div><div style={{fontSize:12,color:"#7c829a",marginTop:4}}>{si.invoice_date||""} {"\u2022"} {si.file_name}</div>{si.ship_to_name&&<div style={{fontSize:11,color:"#7c829a",marginTop:2}}>Ship to: {si.ship_to_name} {si.ship_to_state} {si.ship_to_zip}</div>}</div>
+                <div style={{display:"flex",gap:8}}>{si.file_path&&<button onClick={()=>window.api.openFile(si.file_path)} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:11,cursor:"pointer"}}>Finder</button>}<button onClick={()=>delInv(si.id)} style={{padding:"6px 12px",borderRadius:6,border:"1px solid rgba(248,113,113,.3)",background:"#1e222d",color:"#f87171",fontSize:11,cursor:"pointer"}}>Delete</button></div>
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(120px,1fr))",gap:10,marginBottom:16}}>
+                {si.vendor_discount_pct>0&&<div style={{background:"#1e222d",borderRadius:8,padding:10}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Discount</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#34d399",marginTop:4}}>-{fmtE(si.vendor_discount_amt)} ({si.vendor_discount_pct}%)</div></div>}
+                <div style={{background:"#1e222d",borderRadius:8,padding:10}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Product Cost</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#fbbf24",marginTop:4}}>{fmtE(si.total_product_cost)}</div></div>
+                <div style={{background:"#1e222d",borderRadius:8,padding:10}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Freight</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#4fd1c5",marginTop:4}}>{fmtE(si.total_shipping)}</div></div>
+                <div style={{background:"#1e222d",borderRadius:8,padding:10}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Total</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'DM Mono',monospace",marginTop:4}}>{fmtE(si.total_amount)}</div></div>
+              </div>
+              {ii.length>0&&<div style={{overflow:"auto",maxHeight:350}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:11,fontFamily:"'DM Mono',monospace"}}><thead><tr style={{borderBottom:"2px solid #2a2f3d"}}>{["Order","SKU","Product","Qty","Cost","Ship","State"].map(h=><th key={h} style={{padding:"6px 8px",textAlign:"left",fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>{h}</th>)}</tr></thead><tbody>{ii.map((it,i)=><tr key={i} style={{borderBottom:"1px solid #1e222d"}}><td style={{padding:"6px 8px",color:"#6c8cff"}}>{it.order_number||"\u2014"}</td><td style={{padding:"6px 8px",color:"#7c829a"}}>{it.sku||"\u2014"}</td><td style={{padding:"6px 8px",fontFamily:"'DM Sans',sans-serif",maxWidth:180,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{it.product_name}</td><td style={{padding:"6px 8px"}}>{it.quantity}</td><td style={{padding:"6px 8px",color:"#fbbf24"}}>{fmtE(it.line_total)}</td><td style={{padding:"6px 8px",color:"#4fd1c5"}}>{fmtE(it.shipping_cost)}</td><td style={{padding:"6px 8px",color:"#7c829a"}}>{it.destination_state||"\u2014"}</td></tr>)}</tbody></table></div>}
+            </div>
+          </div>:
+          <div>
+            {inv.length>3&&<input value={sq} onChange={e=>setSq(e.target.value)} placeholder="Search invoices..." style={{width:"100%",padding:"9px 14px",border:"1px solid #2a2f3d",borderRadius:7,background:"#141720",color:"#e8eaed",fontSize:12,outline:"none",marginBottom:12}}/>}
+            {inv.length===0?<div style={{textAlign:"center",padding:40,color:"#7c829a",fontSize:13}}>No invoices yet. Upload above.</div>:
+            (()=>{const q=sq.toLowerCase();const fl=q?inv.filter(v=>(v.invoice_number||"").toLowerCase().includes(q)||(v.file_name||"").toLowerCase().includes(q)||(v.vendor||"").toLowerCase().includes(q)||(v.ship_to_name||"").toLowerCase().includes(q)):inv;
+              return fl.length===0?<div style={{textAlign:"center",padding:40,color:"#7c829a"}}>No matches for "{sq}"</div>:
+              <div style={{display:"flex",flexDirection:"column",gap:6}}>{fl.map(v=><button key={v.id} onClick={()=>viewInv(v)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 16px",background:"#181b24",border:"1px solid #2a2f3d",borderRadius:8,cursor:"pointer",width:"100%",textAlign:"left",color:"#e8eaed"}} onMouseEnter={e=>e.currentTarget.style.borderColor="#6c8cff"} onMouseLeave={e=>e.currentTarget.style.borderColor="#2a2f3d"}>
+                <div style={{display:"flex",alignItems:"center",gap:12}}><span style={{fontSize:9,padding:"2px 7px",borderRadius:4,fontWeight:600,textTransform:"uppercase",background:v.expense_category==="product_vendor"?"rgba(251,191,36,.12)":"rgba(108,140,255,.12)",color:v.expense_category==="product_vendor"?"#fbbf24":"#6c8cff"}}>{v.vendor}</span><span style={{fontSize:12,fontWeight:500}}>#{v.invoice_number||v.file_name}</span><span style={{fontSize:11,color:"#7c829a"}}>{v.invoice_date||""}</span></div>
+                <div style={{display:"flex",gap:16,fontSize:12,fontFamily:"'DM Mono',monospace"}}><span style={{color:"#fbbf24"}}>{fmtE(v.total_product_cost||v.total_amount)}</span>{v.total_shipping>0&&<span style={{color:"#4fd1c5"}}>{fmtE(v.total_shipping)} ship</span>}{v.ship_to_state&&<span style={{color:"#7c829a"}}>{v.ship_to_state}</span>}</div>
+              </button>)}</div>})()}
+          </div>}
+        </div>}
+
+        {/* DATA ENTRY */}
+        {pg==="data"&&<div className="fi">
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"start",marginBottom:16}}>
+            <div><h2 style={{fontSize:18,fontWeight:600,marginBottom:4}}>Data Entry</h2><p style={{fontSize:12,color:"#7c829a"}}>Invoice data auto-populates. Import Shopify CSV or enter manually.</p></div>
+            <button onClick={()=>{if(!ak){notify("Add API key first.","error");return}csvRef.current?.click()}} style={{padding:"8px 16px",borderRadius:7,border:"none",background:"linear-gradient(135deg,#6c8cff,#4fd1c5)",color:"#0f1117",fontSize:12,fontWeight:600,cursor:"pointer",flexShrink:0}}><Ic n="upload" s={14}/> Import Shopify CSV</button>
+          </div>
+          {cp&&cp.months?.length>0&&<div style={{background:"#181b24",borderRadius:10,border:"1px solid rgba(108,140,255,.3)",padding:16,marginBottom:16}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><div style={{fontSize:12,fontWeight:600,color:"#6c8cff"}}>CSV Preview — {cp.months.length} months</div><div style={{display:"flex",gap:8}}><button onClick={async()=>{const r=await window.api.confirmCsv(cp.months);if(r.success){notify(r.imported+" months imported.","success");setCp(null);await load()}else notify(r.error||"Failed","error")}} style={{padding:"7px 16px",borderRadius:6,border:"none",background:"#34d399",color:"#0f1117",fontSize:11,fontWeight:600,cursor:"pointer"}}>Import</button><button onClick={()=>setCp(null)} style={{padding:"7px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:11,cursor:"pointer"}}>Cancel</button></div></div>
+            <div style={{overflow:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:11,fontFamily:"'DM Mono',monospace"}}><thead><tr style={{borderBottom:"2px solid #2a2f3d"}}>{["Month","Revenue","Discounts","Refunds","Fees","Orders"].map(h=><th key={h} style={{padding:"6px 10px",textAlign:h==="Month"?"left":"right",fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>{h}</th>)}</tr></thead><tbody>{cp.months.map((m,i)=><tr key={i} style={{borderBottom:"1px solid #2a2f3d"}}><td style={{padding:"6px 10px",fontFamily:"'DM Sans',sans-serif"}}>{MS[m.month-1]} {m.year}</td><td style={{padding:"6px 10px",textAlign:"right",color:"#6c8cff"}}>{fmt(m.gross_revenue||0)}</td><td style={{padding:"6px 10px",textAlign:"right"}}>{fmt(m.discounts||0)}</td><td style={{padding:"6px 10px",textAlign:"right"}}>{fmt(m.refunds||0)}</td><td style={{padding:"6px 10px",textAlign:"right"}}>{fmt(m.merchant_fees||0)}</td><td style={{padding:"6px 10px",textAlign:"right"}}>{m.order_count||0}</td></tr>)}</tbody></table></div>
+          </div>}
+          <div style={{display:"flex",gap:4,marginBottom:20,flexWrap:"wrap"}}>{MS.map((m,i)=><button key={i} onClick={()=>setEm(i+1)} style={{padding:"6px 12px",borderRadius:6,fontSize:11,fontWeight:em===i+1?600:400,cursor:"pointer",background:em===i+1?"#6c8cff":"#1e222d",color:em===i+1?"#0f1117":m12[i].gross_revenue>0?"#34d399":"#7c829a",border:"1px solid "+(em===i+1?"#6c8cff":"#2a2f3d")}}>{m}</button>)}</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
+            <div>{[{t:"Revenue (Shopify)",c:"#6c8cff",f:[{k:"gross_revenue",l:"Gross Revenue"},{k:"discounts",l:"Discounts"},{k:"refunds",l:"Refunds"}]},{t:"Fees & Returns",c:"#f87171",f:[{k:"merchant_fees",l:"Merchant Fees"},{k:"return_shipping",l:"Return Shipping"}]},{t:"Operating Expenses",c:"#4fd1c5",f:[{k:"ad_spend",l:"Ad Spend",inv:"adspend_from_invoices"},{k:"software",l:"Software/SaaS",inv:"software_from_invoices"},{k:"payroll",l:"Payroll",inv:"payroll_from_invoices"},{k:"other_opex",l:"Other OpEx",inv:"other_opex_from_invoices"}]}].map(g=><div key={g.t} style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,marginBottom:12}}><div style={{fontSize:10,fontWeight:600,color:g.c,textTransform:"uppercase",marginBottom:12}}>{g.t}</div><div style={{display:"flex",flexDirection:"column",gap:8}}>{g.f.map(f=>{const iv=f.inv?cm[f.inv]:0;return<div key={f.k} style={{display:"flex",alignItems:"center",gap:8}}><label style={{fontSize:11,color:"#7c829a",minWidth:120}}>{f.l}{iv>0?" \u2726":""}</label>{iv>0?<div style={{flex:1,padding:"7px 12px",background:"rgba(52,211,153,.05)",border:"1px solid rgba(52,211,153,.2)",borderRadius:5,fontSize:12,color:"#34d399",fontFamily:"'DM Mono',monospace"}}>{fmt(iv)} <span style={{fontSize:9,color:"#7c829a"}}>from invoices</span></div>:<div style={{position:"relative",flex:1}}><span style={{position:"absolute",left:8,top:"50%",transform:"translateY(-50%)",fontSize:11,color:"#7c829a"}}>$</span><input type="number" value={cm[f.k]||""} placeholder="0" onChange={e=>saveMonth(f.k,e.target.value)} style={{width:"100%",padding:"7px 8px 7px 20px",border:"1px solid #2a2f3d",borderRadius:5,fontSize:12,background:"#141720",color:"#e8eaed",outline:"none"}}/></div>}</div>})}</div></div>)}</div>
+            <div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,marginBottom:12}}><div style={{fontSize:10,fontWeight:600,color:"#fbbf24",textTransform:"uppercase",marginBottom:12}}>Vendor Costs</div>{cm.cogs_from_invoices>0?<div style={{padding:12,background:"rgba(52,211,153,.05)",border:"1px solid rgba(52,211,153,.2)",borderRadius:8,fontSize:12}}><div style={{color:"#34d399",fontWeight:600,marginBottom:6}}>{"\u2726"} From invoices</div><div style={{display:"flex",justifyContent:"space-between",color:"#7c829a"}}><span>COGS:</span><span style={{color:"#fbbf24",fontFamily:"'DM Mono',monospace"}}>{fmt(cm.cogs_from_invoices)}</span></div><div style={{display:"flex",justifyContent:"space-between",color:"#7c829a",marginTop:4}}><span>Shipping:</span><span style={{color:"#4fd1c5",fontFamily:"'DM Mono',monospace"}}>{fmt(cm.shipping_from_invoices)}</span></div></div>:<div style={{display:"flex",flexDirection:"column",gap:8}}>{[{k:"cogs",l:"COGS"},{k:"vendor_shipping",l:"Vendor Shipping"}].map(f=><div key={f.k} style={{display:"flex",alignItems:"center",gap:8}}><label style={{fontSize:11,color:"#7c829a",minWidth:120}}>{f.l}</label><div style={{position:"relative",flex:1}}><span style={{position:"absolute",left:8,top:"50%",transform:"translateY(-50%)",fontSize:11,color:"#7c829a"}}>$</span><input type="number" value={cm[f.k]||""} placeholder="0" onChange={e=>saveMonth(f.k,e.target.value)} style={{width:"100%",padding:"7px 8px 7px 20px",border:"1px solid #2a2f3d",borderRadius:5,fontSize:12,background:"#141720",color:"#e8eaed",outline:"none"}}/></div></div>)}<div style={{fontSize:10,color:"#7c829a",fontStyle:"italic"}}>Upload invoices to auto-populate</div></div>}</div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,marginBottom:12}}><div style={{fontSize:10,fontWeight:600,color:"#7c829a",textTransform:"uppercase",marginBottom:12}}>Below EBITDA</div><div style={{display:"flex",flexDirection:"column",gap:8}}>{[{k:"depreciation",l:"Depreciation"},{k:"amortization",l:"Amortization"},{k:"interest",l:"Interest"},{k:"taxes",l:"Taxes"}].map(f=><div key={f.k} style={{display:"flex",alignItems:"center",gap:8}}><label style={{fontSize:11,color:"#7c829a",minWidth:120}}>{f.l}</label><div style={{position:"relative",flex:1}}><span style={{position:"absolute",left:8,top:"50%",transform:"translateY(-50%)",fontSize:11,color:"#7c829a"}}>$</span><input type="number" value={cm[f.k]||""} placeholder="0" onChange={e=>saveMonth(f.k,e.target.value)} style={{width:"100%",padding:"7px 8px 7px 20px",border:"1px solid #2a2f3d",borderRadius:5,fontSize:12,background:"#141720",color:"#e8eaed",outline:"none"}}/></div></div>)}</div></div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}><div style={{fontSize:10,fontWeight:600,color:"#34d399",textTransform:"uppercase",marginBottom:12}}>Customer Metrics</div><div style={{display:"flex",flexDirection:"column",gap:8}}>{[{k:"order_count",l:"Orders"},{k:"new_customers",l:"New Customers"},{k:"returning_customers",l:"Repeat Customers"}].map(f=><div key={f.k} style={{display:"flex",alignItems:"center",gap:8}}><label style={{fontSize:11,color:"#7c829a",minWidth:120}}>{f.l}</label><div style={{position:"relative",flex:1}}><span style={{position:"absolute",left:8,top:"50%",transform:"translateY(-50%)",fontSize:11,color:"#7c829a"}}>#</span><input type="number" value={cm[f.k]||""} placeholder="0" onChange={e=>saveMonth(f.k,e.target.value)} style={{width:"100%",padding:"7px 8px 7px 20px",border:"1px solid #2a2f3d",borderRadius:5,fontSize:12,background:"#141720",color:"#e8eaed",outline:"none"}}/></div></div>)}</div></div>
+            </div>
+          </div>
+        </div>}
+
+        {/* P&L */}
+        {pg==="breakdown"&&<div className="fi">
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}><h2 style={{fontSize:18,fontWeight:600}}>P&L — {yr}</h2>{hd&&<button onClick={exportPnl} style={{padding:"8px 16px",borderRadius:7,border:"none",background:"linear-gradient(135deg,#6c8cff,#4fd1c5)",color:"#0f1117",fontSize:12,fontWeight:600,cursor:"pointer"}}><Ic n="chart" s={14}/> Export PDF</button>}</div>
+          {!hd?<div style={{textAlign:"center",padding:60,color:"#7c829a"}}>Enter data first.</div>:
+          <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",overflow:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:11,fontFamily:"'DM Mono',monospace"}}><thead><tr style={{borderBottom:"2px solid #2a2f3d"}}><th style={{padding:"10px 12px",textAlign:"left",fontSize:9,color:"#7c829a",textTransform:"uppercase",position:"sticky",left:0,background:"#181b24",zIndex:1,minWidth:180}}>Line Item</th>{MS.map(m=><th key={m} style={{padding:"10px 6px",textAlign:"right",fontSize:9,color:"#7c829a",minWidth:56}}>{m}</th>)}<th style={{padding:"10px 12px",textAlign:"right",fontSize:9,color:"#6c8cff",fontWeight:700}}>TOTAL</th></tr></thead>
+          <tbody>{[{l:"Gross Revenue",k:"gross_revenue",b:1},{l:"(-) Discounts",k:"discounts"},{l:"(-) Refunds",k:"refunds"},{l:"= Net Revenue",k:"netRevenue",b:1,c:"#6c8cff"},{l:"(-) COGS",k:"useCogs"},{l:"(-) Vendor Shipping",k:"useShip"},{l:"(-) Merchant Fees",k:"merchant_fees"},{l:"(-) Lost Fees",k:"lostFees",c:"#f87171"},{l:"(-) Return Ship",k:"return_shipping"},{l:"= Gross Profit",k:"grossProfit",b:1,c:"#34d399"},{l:"(-) Ad Spend",k:"useAdSpend"},{l:"(-) Software",k:"useSoftware"},{l:"(-) Payroll",k:"usePayroll"},{l:"(-) Other OpEx",k:"useOtherOpex"},{l:"= EBITDA",k:"ebitda",b:1,c:"#6c8cff",h:1},{l:"(-) Depreciation",k:"depreciation"},{l:"(-) Amortization",k:"amortization"},{l:"(-) Interest",k:"interest"},{l:"(-) Taxes",k:"taxes"},{l:"= Net Income",k:"netIncome",b:1,c:"#4fd1c5"}].map((r,ri)=>{const t=an.monthly.reduce((s,m)=>s+(m[r.k]||0),0);return<tr key={ri} style={{borderBottom:"1px solid #2a2f3d",background:r.h?"rgba(108,140,255,.04)":"transparent"}}><td style={{padding:"7px 12px",fontWeight:r.b?600:400,color:r.c||"#e8eaed",fontSize:10,position:"sticky",left:0,background:r.h?"rgba(108,140,255,.06)":"#181b24",zIndex:1,fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap"}}>{r.l}</td>{an.monthly.map((m,mi)=><td key={mi} style={{padding:"7px 6px",textAlign:"right",fontSize:10,color:(m[r.k]||0)<0?"#f87171":r.b?(r.c||"#e8eaed"):"#7c829a"}}>{m.gross_revenue>0||r.k==="gross_revenue"?fmt(m[r.k]||0):"\u2014"}</td>)}<td style={{padding:"7px 12px",textAlign:"right",fontWeight:600,fontSize:10,color:t<0?"#f87171":r.c||"#e8eaed"}}>{fmt(t)}</td></tr>})}
+          <tr style={{borderTop:"2px solid #2a2f3d"}}><td style={{padding:"7px 12px",fontSize:10,fontWeight:600,color:"#7c829a",position:"sticky",left:0,background:"#181b24",zIndex:1,fontFamily:"'DM Sans',sans-serif"}}>EBITDA Margin</td>{an.monthly.map((m,i)=><td key={i} style={{padding:"7px 6px",textAlign:"right",fontSize:10,color:m.ebitdaMargin<.1?"#f87171":m.ebitdaMargin<.15?"#fbbf24":"#34d399"}}>{m.gross_revenue>0?pct(m.ebitdaMargin):"\u2014"}</td>)}<td style={{padding:"7px 12px",textAlign:"right",fontWeight:600,fontSize:10,color:an.aEM<.1?"#f87171":"#34d399"}}>{pct(an.aEM)}</td></tr>
+          </tbody></table></div>}
+        </div>}
+
+        {/* SHIPPING */}
+        {pg==="shipping"&&<div className="fi">
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}><h2 style={{fontSize:18,fontWeight:600}}>Shipping Analysis</h2><div style={{display:"flex",gap:8}}><select value={am} onChange={e=>setAm(Number(e.target.value))} style={{padding:"7px 12px",borderRadius:6,border:"1px solid #2a2f3d",background:"#181b24",color:"#e8eaed",fontSize:12,outline:"none"}}>{MS.map((m,i)=><option key={i} value={i+1}>{m} {yr}</option>)}</select><button onClick={runSA} style={{padding:"8px 16px",borderRadius:7,border:"none",background:"linear-gradient(135deg,#6c8cff,#4fd1c5)",color:"#0f1117",fontSize:12,fontWeight:600,cursor:"pointer"}}>Analyze</button></div></div>
+          {!sa?<div style={{textAlign:"center",padding:60,color:"#7c829a"}}>{"\uD83D\uDE9A"} Select a month and click Analyze.</div>:
+          <div>{sa.byVendor.length>0&&<div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,marginBottom:16}}><div style={{fontSize:11,fontWeight:600,color:"#fbbf24",textTransform:"uppercase",marginBottom:12}}>By Vendor — {FM[am-1]} {yr}</div>{sa.byVendor.map((v,i)=>{const pv=sa.prevByVendor.find(p=>p.vendor===v.vendor);const ch=pv?((v.avg_per_order-pv.avg_per_order)/pv.avg_per_order):null;return<div key={i} style={{padding:14,background:"#1e222d",borderRadius:8,marginBottom:8}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><div><div style={{fontSize:14,fontWeight:600}}>{v.vendor}</div><div style={{fontSize:11,color:"#7c829a"}}>{v.orders} orders</div></div><div style={{textAlign:"right"}}><div style={{fontSize:18,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#4fd1c5"}}>{fmt(v.total)}</div><div style={{fontSize:11,color:"#7c829a"}}>{fmt(v.avg_per_order)}/order{ch!==null&&<span style={{marginLeft:6,color:ch>0?"#f87171":"#34d399",fontWeight:600}}>{ch>0?"+":""}{pct(ch)}</span>}</div></div></div></div>})}</div>}
+          {sa.byState.length>0&&<div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16}}><div style={{fontSize:11,fontWeight:600,color:"#4fd1c5",textTransform:"uppercase",marginBottom:12}}>By State</div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:8}}>{sa.byState.slice(0,20).map((s,i)=><div key={i} style={{padding:10,background:"#1e222d",borderRadius:6}}><div style={{display:"flex",justifyContent:"space-between"}}><span style={{fontSize:13,fontWeight:600}}>{s.state||"??"}</span><span style={{fontSize:12,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#4fd1c5"}}>{fmt(s.total)}</span></div><div style={{fontSize:10,color:"#7c829a"}}>{s.items} items</div></div>)}</div></div>}</div>}
+        </div>}
+
+        {/* ALERTS */}
+        {pg==="alerts"&&<div className="fi">
+          <h2 style={{fontSize:18,fontWeight:600,marginBottom:20}}>Alerts & Opportunities</h2>
+          {!hd?<div style={{textAlign:"center",padding:60,color:"#7c829a"}}>Enter data first.</div>:<>
+          {an.alerts.length>0&&<div style={{marginBottom:24}}><div style={{fontSize:13,fontWeight:600,marginBottom:12,color:"#f87171"}}>{"\u26D4"} Money Leaks</div>{an.alerts.map((a,i)=><div key={i} style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,borderLeft:"3px solid "+(a.s==="critical"?"#f87171":"#fbbf24"),marginBottom:10}}><div style={{display:"flex",alignItems:"center",gap:10,marginBottom:8}}><Badge s={a.s}/><span style={{fontSize:13,fontWeight:600}}>{a.t}</span></div><div style={{fontSize:12,color:"#7c829a",lineHeight:1.6,marginBottom:8}}>{a.d}</div><div style={{fontSize:12,color:"#6c8cff",fontWeight:500}}>{"\u2192"} {a.a}</div></div>)}</div>}
+          {an.opps.length>0&&<div><div style={{fontSize:13,fontWeight:600,marginBottom:12,color:"#34d399"}}>{"\uD83D\uDE80"} Opportunities</div>{an.opps.map((o,i)=><div key={i} style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:16,borderLeft:"3px solid #34d399",marginBottom:10}}><div style={{fontSize:13,fontWeight:600,marginBottom:6}}>{o.t}</div><div style={{fontSize:12,color:"#7c829a",lineHeight:1.6,marginBottom:8}}>{o.d}</div><div style={{fontSize:12,color:"#4fd1c5",fontWeight:500}}>{"\u2192"} {o.a}</div></div>)}</div>}
+          {an.alerts.length===0&&an.opps.length===0&&<div style={{textAlign:"center",padding:40,color:"#7c829a"}}>All healthy.</div>}
+          </>}
+        </div>}
+
+        {/* SETTINGS */}
+        {pg==="settings"&&<div className="fi">
+          <h2 style={{fontSize:18,fontWeight:600,marginBottom:20}}>Settings</h2>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
+            <div style={{display:"flex",flexDirection:"column",gap:16}}>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}><div style={{fontSize:11,fontWeight:600,color:"#6c8cff",textTransform:"uppercase",marginBottom:12}}>Business</div><input value={bn} onChange={e=>{setBn(e.target.value);saveSetting("businessName",e.target.value)}} placeholder="Your Business" style={{width:"100%",padding:"8px 12px",border:"1px solid #2a2f3d",borderRadius:6,background:"#141720",color:"#e8eaed",fontSize:13,outline:"none"}}/></div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}><div style={{fontSize:11,fontWeight:600,color:"#fbbf24",textTransform:"uppercase",marginBottom:12}}>API Key</div><p style={{fontSize:11,color:"#7c829a",marginBottom:8}}>From console.anthropic.com</p><input type="password" value={ak} onChange={e=>{setAk(e.target.value);saveSetting("apiKey",e.target.value)}} placeholder="sk-ant-..." style={{width:"100%",padding:"8px 12px",border:"1px solid #2a2f3d",borderRadius:6,background:"#141720",color:"#e8eaed",fontSize:13,outline:"none",fontFamily:"'DM Mono',monospace",marginBottom:8}}/><button disabled={!ak||kv} onClick={async()=>{setKv(true);try{const r=await window.api.validateApiKey(ak);notify(r.valid?"Key is valid!":r.error||"Invalid","success")}catch(e){notify(e.message,"error")}setKv(false)}} style={{padding:"7px 14px",borderRadius:6,border:"1px solid #2a2f3d",background:"#1e222d",color:"#6c8cff",fontSize:11,cursor:"pointer"}}>{kv?"Testing...":"Test Key"}</button></div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}><div style={{fontSize:11,fontWeight:600,color:"#4fd1c5",textTransform:"uppercase",marginBottom:12}}>Backup & Restore</div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={async()=>{const r=await window.api.backupDatabase();if(r.success&&r.path)notify("Backup saved to "+r.path,"success")}} style={{padding:"8px 14px",borderRadius:6,border:"1px solid #2a2f3d",background:"#1e222d",color:"#4fd1c5",fontSize:11,cursor:"pointer"}}>Backup</button><button onClick={async()=>{const r=await window.api.restoreDatabase();if(r.success){notify("Restored! Reloading...","success");await load()}}} style={{padding:"8px 14px",borderRadius:6,border:"1px solid rgba(248,113,113,.3)",background:"#1e222d",color:"#f87171",fontSize:11,cursor:"pointer"}}>Restore</button><button onClick={()=>window.api.openDataFolder()} style={{padding:"8px 14px",borderRadius:6,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:11,cursor:"pointer"}}>Data Folder</button></div></div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}><div style={{fontSize:11,fontWeight:600,color:"#7c829a",textTransform:"uppercase",marginBottom:12}}>Database</div>{st&&<div style={{fontSize:12,color:"#7c829a",lineHeight:2}}><div>Invoices: <strong style={{color:"#e8eaed"}}>{st.invoiceCount}</strong></div><div>Items: <strong style={{color:"#e8eaed"}}>{st.itemCount}</strong></div><div>Vendors: <strong style={{color:"#e8eaed"}}>{st.vendors?.join(", ")||"None"}</strong></div><div>Size: <strong style={{color:"#e8eaed"}}>{st.dbSize||"\u2014"}</strong></div></div>}</div>
+              <div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}><div style={{display:"flex",justifyContent:"space-between",marginBottom:12}}><div style={{fontSize:11,fontWeight:600,color:"#f87171",textTransform:"uppercase"}}>Error Log</div><button onClick={async()=>setEl(await window.api.getErrorLog())} style={{padding:"5px 10px",borderRadius:5,border:"1px solid #2a2f3d",background:"#1e222d",color:"#7c829a",fontSize:10,cursor:"pointer"}}>{el?"Refresh":"Load"}</button></div>{el?<div style={{maxHeight:200,overflow:"auto",padding:10,background:"#141720",borderRadius:6,border:"1px solid #2a2f3d"}}><pre style={{fontSize:8,color:"#7c829a",fontFamily:"'DM Mono',monospace",whiteSpace:"pre-wrap",margin:0}}>{el.log}</pre></div>:<div style={{fontSize:11,color:"#7c829a"}}>Click Load to view.</div>}</div>
+            </div>
+            <div><div style={{background:"#181b24",borderRadius:10,border:"1px solid #2a2f3d",padding:20}}><div style={{fontSize:11,fontWeight:600,color:"#fb923c",textTransform:"uppercase",marginBottom:16}}>API Costs</div>
+              {ac?.allTime&&<><div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:10,marginBottom:16}}><div style={{background:"#1e222d",borderRadius:8,padding:12}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Total Spent</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#fb923c",marginTop:4}}>{"$"+(ac.allTime.total_cost||0).toFixed(4)}</div></div><div style={{background:"#1e222d",borderRadius:8,padding:12}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Calls</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#6c8cff",marginTop:4}}>{ac.allTime.total_calls||0}</div></div><div style={{background:"#1e222d",borderRadius:8,padding:12}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Successful</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'DM Mono',monospace",color:"#34d399",marginTop:4}}>{ac.allTime.successful||0}</div></div><div style={{background:"#1e222d",borderRadius:8,padding:12}}><div style={{fontSize:9,color:"#7c829a",textTransform:"uppercase"}}>Failed</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'DM Mono',monospace",color:ac.allTime.failed>0?"#f87171":"#34d399",marginTop:4}}>{ac.allTime.failed||0}</div></div></div>
+              {ac.monthly?.length>0&&<div style={{marginBottom:16}}><div style={{fontSize:11,fontWeight:600,color:"#7c829a",marginBottom:8}}>{yr} Monthly</div>{ac.monthly.map((m,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",background:"#1e222d",borderRadius:6,fontSize:12,marginBottom:4}}><span>{FM[m.month-1]}</span><span style={{color:"#fb923c",fontFamily:"'DM Mono',monospace"}}>{"$"+(m.total_cost||0).toFixed(4)} ({m.calls} calls)</span></div>)}</div>}
+              {ac.recent?.length>0&&<div><div style={{fontSize:11,fontWeight:600,color:"#7c829a",marginBottom:8}}>Recent</div><div style={{maxHeight:250,overflow:"auto"}}>{ac.recent.map((c,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"6px 12px",background:"#1e222d",borderRadius:6,fontSize:11,marginBottom:4,borderLeft:"3px solid "+(c.success?"#34d399":"#f87171")}}><span>{c.vendor||"\u2014"} <span style={{color:"#7c829a",fontSize:9}}>{c.created_at}</span></span><span style={{color:c.success?"#fb923c":"#f87171",fontFamily:"'DM Mono',monospace"}}>{c.success?"$"+(c.cost_usd||0).toFixed(4):"Error"}</span></div>)}</div></div>}
+              {(!ac.allTime.total_calls)&&<div style={{fontSize:12,color:"#7c829a",textAlign:"center",padding:20}}>No API calls yet.</div>}</>}
+            </div></div>
+          </div>
+        </div>}
+      </div>
+    </div>
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(<Root/>);
+</script></body></html>
